@@ -914,6 +914,29 @@ async def firmar_y_enviar(
             estado_sii = resultado.get("estado", "ENVIADO")
             mensaje_sii = resultado.get("mensaje")
             logger.info(f"[STATELESS] track_id={track_id} estado={estado_sii} mensaje={mensaje_sii}")
+
+            # IMPORTANTE: enviar_sobre() NUNCA lanza excepción por una falla
+            # de token/conexión/HTTP con el SII — siempre devuelve un dict
+            # con estado="ERROR"/"ERROR_HTTP"/"TIMEOUT"/"ERROR_PARSEO" (ver
+            # sii_sender.py). El bloque `except` de abajo es solo para un
+            # fallo realmente inesperado ANTES de eso (ej. construir_sobre).
+            # Por eso la captura del sobre para reintento tiene que pasar
+            # también ACÁ, no solo en el except: si no, para estos casos
+            # (los más comunes — token caído, timeout, HTTP no-200) nunca se
+            # guardaba el sobre y el reintento quedaba muerto en la práctica.
+            # "RECIBIDO" es éxito; "RECHAZADO"/"NO_AUTORIZADO" es un
+            # veredicto real del SII sobre el contenido (reintentar sin
+            # cambiar nada no sirve) — todo lo demás es "no sabemos si el
+            # SII llegó a verlo", y ahí sí vale la pena reintentar.
+            if estado_sii in ("ERROR", "ERROR_HTTP", "TIMEOUT", "ERROR_PARSEO"):
+                try:
+                    sobre_pendiente_b64 = _b64.b64encode(
+                        sobre_xml.encode("ISO-8859-1")
+                    ).decode()
+                    rut_enviador_usado = rut_enviador
+                except Exception:
+                    logger.error("[STATELESS] No se pudo codificar el sobre para reintento", exc_info=True)
+                estado_sii = "ERROR_ENVIO"
         except Exception as ex:
             logger.error(f"[STATELESS] Error enviando: {ex}", exc_info=True)
             estado_sii  = "ERROR_ENVIO"
