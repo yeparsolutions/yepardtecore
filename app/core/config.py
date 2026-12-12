@@ -8,7 +8,7 @@
 # ══════════════════════════════════════════════════════════════
 
 from pydantic_settings import BaseSettings
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from typing import Literal
 
 
@@ -68,6 +68,26 @@ class Settings(BaseSettings):
         if len(v) < 32:
             raise ValueError("SECRET_KEY debe tener al menos 32 caracteres en producción")
         return v
+
+    @model_validator(mode="after")
+    def _bloquear_combinacion_peligrosa(self):
+        """
+        Guard real al arranque: un ambiente de TEST (ENVIRONMENT != "production")
+        nunca debe poder correr con credenciales REALES de Mercado Pago (prefijo
+        APP_USR-, el de producción — las de prueba/sandbox empiezan con TEST-).
+        Si alguien copia por error las credenciales de producción a un proyecto
+        de test, la app no arranca — mejor eso que arriesgar un cobro/webhook
+        real desde un ambiente pensado para pruebas.
+        """
+        if self.ENVIRONMENT != "production" and self.MP_ACCESS_TOKEN.startswith("APP_USR-"):
+            raise ValueError(
+                "MP_ACCESS_TOKEN de PRODUCCIÓN (prefijo APP_USR-) detectado con "
+                f"ENVIRONMENT={self.ENVIRONMENT!r}. Esta combinación está bloqueada "
+                "a propósito: un ambiente de test no debe tener credenciales reales "
+                "de Mercado Pago. Usa una credencial de prueba (prefijo TEST-) o "
+                "deja MP_ACCESS_TOKEN vacío."
+            )
+        return self
 
     # ── Mercado Pago ──────────────────────────────────────────
     MP_ACCESS_TOKEN:   str = ""   # APP_USR-... de producción
