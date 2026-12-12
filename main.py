@@ -34,6 +34,45 @@ async def lifespan(app: FastAPI):
         from app.models.usuario     import Usuario
         from app.models.sii_health   import SIIHealth, SIIIncidente
         await conn.run_sync(Base.metadata.create_all)
+
+    # ── Bootstrap de emisor (SOLO para armar un ambiente de Test) ──────────
+    # Si BOOTSTRAP_EMISOR_RUT está seteado y ese RUT no existe todavía, crea
+    # el emisor y deja su api_key en el log UNA sola vez — así se puede armar
+    # YeparDTE-Test sin pasar secretos por ningún lado. Quitar la variable
+    # BOOTSTRAP_EMISOR_RUT de Railway una vez copiada la api_key del log.
+    _bootstrap_rut = os.environ.get("BOOTSTRAP_EMISOR_RUT")
+    if _bootstrap_rut:
+        from app.db.base import AsyncSessionLocal
+        from app.models.emisor import Emisor
+        import secrets as _secrets
+        from sqlalchemy import select as _select
+        _log_boot = logging.getLogger("yepardtecore.bootstrap")
+        async with AsyncSessionLocal() as _db:
+            _existe = (await _db.execute(
+                _select(Emisor).where(Emisor.rut == _bootstrap_rut)
+            )).scalar_one_or_none()
+            if _existe:
+                _log_boot.info(f"[BOOTSTRAP] Emisor rut={_bootstrap_rut} ya existe (id={_existe.id}) — no se crea de nuevo.")
+            else:
+                _nuevo = Emisor(
+                    rut=_bootstrap_rut,
+                    razon_social=os.environ.get("BOOTSTRAP_EMISOR_RAZON_SOCIAL", "Yepar Solutions SpA (TEST)"),
+                    giro=os.environ.get("BOOTSTRAP_EMISOR_GIRO", "Desarrollo de software"),
+                    direccion=os.environ.get("BOOTSTRAP_EMISOR_DIRECCION", "Direccion de prueba 123"),
+                    comuna=os.environ.get("BOOTSTRAP_EMISOR_COMUNA", "Santiago"),
+                    ciudad=os.environ.get("BOOTSTRAP_EMISOR_CIUDAD", "Santiago"),
+                    ambiente="certificacion",
+                    activo=True,
+                    api_key="yek_" + _secrets.token_hex(30),  # mismo formato que /emisores/ (encaja en String(64))
+                )
+                _db.add(_nuevo)
+                await _db.commit()
+                await _db.refresh(_nuevo)
+                _log_boot.info(
+                    f"[BOOTSTRAP] Emisor creado id={_nuevo.id} rut={_nuevo.rut} "
+                    f"api_key={_nuevo.api_key}"
+                )
+
     # Monitor interno del SII: corre cada 5 min DENTRO del proceso, sin cron externo
     tarea_monitor = asyncio.create_task(_monitor_sii_loop())
     yield
