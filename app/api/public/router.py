@@ -817,9 +817,15 @@ async def firmar_y_enviar(
         raise HTTPException(500, f"Error firmando DTE: {ex}")
 
     # ── Enviar al SII ─────────────────────────────────────────────────────────
-    track_id   = None
-    estado_sii = "FIRMADO"
+    track_id    = None
+    estado_sii  = "FIRMADO"
     mensaje_sii = None
+    # Si el envío al SII falla (SII caído, timeout, etc.), el documento ya
+    # quedó firmado y timbrado — guardamos el SOBRE ya construido para que
+    # el llamador (YeparDTE) pueda reintentar el envío más tarde con
+    # /enviar-sobre, SIN tener que volver a firmar (ver bloque except abajo).
+    sobre_pendiente_b64 = None
+    rut_enviador_usado  = None
 
     if datos.auto_enviar:
         try:
@@ -912,6 +918,18 @@ async def firmar_y_enviar(
             logger.error(f"[STATELESS] Error enviando: {ex}", exc_info=True)
             estado_sii  = "ERROR_ENVIO"
             mensaje_sii = str(ex)
+            # `sobre_xml` ya se construyó (y está firmado) antes del punto
+            # donde falló el envío — si existe, lo devolvemos en base64 para
+            # que YeparDTE pueda reintentar después con /enviar-sobre, sin
+            # tener que volver a firmar ni reutilizar el folio de otra forma.
+            try:
+                if "sobre_xml" in locals() and sobre_xml:
+                    sobre_pendiente_b64 = _b64.b64encode(
+                        sobre_xml.encode("ISO-8859-1")
+                    ).decode()
+            except Exception:
+                logger.error("[STATELESS] No se pudo codificar el sobre para reintento", exc_info=True)
+            rut_enviador_usado = locals().get("rut_enviador") or None
 
     tipo_label = {
         33:"Factura Electrónica", 34:"Factura Exenta",
@@ -928,6 +946,12 @@ async def firmar_y_enviar(
         "mensaje":     mensaje_sii,
         "ambiente":    datos.ambiente,
         "fecha":       fecha_str,
+        # Solo viene seteado cuando estado=="ERROR_ENVIO": el documento ya
+        # está firmado/timbrado, pero el envío al SII falló. Con esto el
+        # llamador puede reintentar más tarde vía /enviar-sobre, sin volver
+        # a firmar ni reutilizar el folio de otra forma.
+        "sobre_pendiente_b64": sobre_pendiente_b64,
+        "rut_enviador":        rut_enviador_usado,
     }
 
 
@@ -1725,12 +1749,22 @@ class EnviarSobreInput(BaseModel):
 async def enviar_sobre_directo(
     datos: EnviarSobreInput,
     emisor: Emisor = Depends(get_emisor_by_api_key),
+    db:     AsyncSession = Depends(get_db),
 ):
     """
-    Recibe un sobre XML ya firmado y lo envía al SII.
-    No genera ni consume CAFs — solo autentica y envía.
-    Detecta automáticamente si es boleta (usa token maullin2)
-    o DTE (usa token maullin).
+    Recibe un sobre XML ya firmado y lo envía al SII — pensado tanto para
+    el flujo histórico (sobre generado por el cliente con /generar-set)
+    como para REINTENTAR un envío que falló en /firmar-y-enviar
+    (estado "ERROR_ENVIO" → `sobre_pendiente_b64`): no vuelve a firmar
+    ni consume CAF, solo autentica y envía de nuevo.
+
+    La autenticación ante el SII usa el certificado acreditado de Yepar
+    (`cert_yepar`) cuando el emisor tiene uno configurado — igual que
+    /firmar-y-enviar — y cae al certificado del propio cliente solo si
+    no hay uno configurado. Antes este endpoint SIEMPRE usaba el
+    certificado del cliente para autenticar, lo que fallaba con
+    "RutEnvia inválido" para cualquier cliente cuyo RUT no esté
+    registrado como enviador ante el SII (la mayoría).
     """
     from app.services.firma_digital import FirmaDigital
 
@@ -1749,17 +1783,37 @@ async def enviar_sobre_directo(
     except Exception as ex:
         raise HTTPException(400, f"Error leyendo certificado: {ex}")
 
+    # Mismo criterio que /firmar-y-enviar: si el emisor tiene un
+    # certificado acreditado de Yepar para autenticar ante el SII, se usa
+    # ese (no el del cliente) — así un reintento se autentica igual que
+    # el intento original.
+    cert_yepar = (await db.execute(
+        select(Certificado).where(
+            Certificado.emisor_id == emisor.id,
+            Certificado.activo == True,
+        ).limit(1)
+    )).scalar_one_or_none()
+
+    if cert_yepar and cert_yepar.certificado_auth_p12:
+        auth_p12     = bytes(cert_yepar.certificado_auth_p12)
+        auth_pwd     = cert_yepar.certificado_auth_password
+        rut_enviador = cert_yepar.rut_firmante or rut_firmante
+    else:
+        auth_p12     = pfx_bytes
+        auth_pwd     = datos.pfx_password
+        rut_enviador = rut_firmante
+
     sender = SIISender(ambiente=datos.ambiente)
 
     try:
         resultado = await sender.enviar_sobre(
             sobre_xml      = sobre_xml,
             rut_emisor     = datos.rut_emisor,
-            rut_enviador   = rut_firmante,
+            rut_enviador   = rut_enviador,
             p12_bytes      = pfx_bytes,
             password       = datos.pfx_password,
-            auth_p12_bytes = pfx_bytes,
-            auth_password  = datos.pfx_password,
+            auth_p12_bytes = auth_p12,
+            auth_password  = auth_pwd,
         )
     except Exception as ex:
         logger.error(f"[ENVIAR-SOBRE] Error: {ex}", exc_info=True)
