@@ -131,6 +131,18 @@ async def listar_emisores(request: Request, db: AsyncSession = Depends(get_db)):
     return resultado.scalars().all()
 
 
+@router.get("/whoami")
+async def whoami(emisor_auth: Emisor = Depends(validar_api_key)):
+    """
+    Autoidentificación: dado un X-API-Key válido, devuelve el emisor_id y
+    RUT dueños de esa key — para no tener que buscarlo en la BD a mano
+    (ej. para saber a qué emisor_id subir un certificado con /subir-auth).
+    No expone nada sensible, solo lo que el propio dueño de la key ya sabe.
+    """
+    return {"emisor_id": emisor_auth.id, "rut": emisor_auth.rut,
+            "razon_social": getattr(emisor_auth, "razon_social", None)}
+
+
 @router.get("/{emisor_id}", response_model=EmisorRespuesta)
 async def obtener_emisor(
     emisor_id: int,
