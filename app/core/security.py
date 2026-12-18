@@ -180,6 +180,46 @@ async def validar_api_key(
     return emisor
 
 
+# ── Token de certificación SII self-service ───────────────────
+# Analogía: es como el link único de "verifica tu correo" — identifica
+# a UN emisor sin necesitar su API key, pero solo sirve para el wizard
+# de certificación y deja de servir una vez que ya certificó.
+
+async def validar_token_certificacion(
+    token: str,
+    db: AsyncSession = Depends(get_db),
+) -> Emisor:
+    """
+    Resuelve el Emisor dueño de un link de certificación.
+
+    Uso en endpoint:
+        @router.post("/{token}/paso")
+        async def paso(emisor: Emisor = Depends(validar_token_certificacion)):
+            ...
+
+    A diferencia de validar_api_key, esto NUNCA expone la api_key del
+    emisor — el token de certificación es de un solo propósito.
+    """
+    resultado = await db.execute(
+        select(Emisor).where(Emisor.token_certificacion == token)
+    )
+    emisor = resultado.scalar_one_or_none()
+
+    if not emisor:
+        raise HTTPException(status_code=404, detail="Link de certificación no válido")
+
+    if not emisor.activo:
+        raise HTTPException(status_code=403, detail="Esta cuenta está inactiva")
+
+    if emisor.certificacion_estado == "certificado":
+        raise HTTPException(
+            status_code=410,
+            detail="Esta empresa ya quedó certificada ante el SII — este link ya no está disponible",
+        )
+
+    return emisor
+
+
 # ── Password hashing ──────────────────────────────────────────
 # Analogía: bcrypt es la caja fuerte — convierte la contraseña
 # en un hash irreversible. Nunca guardamos la contraseña real.

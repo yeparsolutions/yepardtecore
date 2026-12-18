@@ -34,6 +34,21 @@ async def lifespan(app: FastAPI):
         from app.models.usuario     import Usuario
         from app.models.sii_health   import SIIHealth, SIIIncidente
         await conn.run_sync(Base.metadata.create_all)
+
+        # create_all solo crea tablas nuevas — NO agrega columnas a tablas que
+        # ya existen. Las columnas de certificación self-service (token,
+        # estado) se agregan a `emisores` vía ALTER TABLE idempotente para no
+        # depender de correr una migración a mano tras el deploy.
+        from sqlalchemy import text as _sql_text
+        await conn.execute(_sql_text(
+            "ALTER TABLE emisores ADD COLUMN IF NOT EXISTS token_certificacion VARCHAR(64) UNIQUE"
+        ))
+        await conn.execute(_sql_text(
+            "ALTER TABLE emisores ADD COLUMN IF NOT EXISTS certificacion_estado VARCHAR(20) NOT NULL DEFAULT 'pendiente'"
+        ))
+        await conn.execute(_sql_text(
+            "ALTER TABLE emisores ADD COLUMN IF NOT EXISTS certificacion_completada_en TIMESTAMPTZ"
+        ))
     # Monitor interno del SII: corre cada 5 min DENTRO del proceso, sin cron externo
     tarea_monitor = asyncio.create_task(_monitor_sii_loop())
     yield
@@ -127,6 +142,16 @@ async def onboarding():
 async def dashboard():
     """Panel de desarrollador — métricas, API key y suscripción."""
     return _leer_html("static/dashboard.html", "dashboard.html no encontrado")
+
+@app.get("/certificar/{token}", response_class=HTMLResponse, tags=["Frontend"])
+async def certificar(token: str):
+    """
+    Wizard self-service de certificación SII — el link único que recibe
+    cada desarrollador al registrarse. El token mismo se valida en el
+    backend (/v1/mi-certificacion/{token}/estado), esta ruta solo sirve
+    la página; es la misma pantalla para cualquier emisor.
+    """
+    return _leer_html("static/certificar.html", "certificar.html no encontrado")
 
 @app.get("/admin", response_class=HTMLResponse, tags=["Frontend"])
 async def admin():

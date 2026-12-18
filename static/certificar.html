@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Certificación SII — YeparDTEcore</title>
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --blue:    #0057ff;
+            --blue-dk: #0046cc;
+            --grey:    #4a4a4a;
+            --bg:      #f8f9fa;
+            --surface: #ffffff;
+            --border:  #e0e0e0;
+            --text:    #1a1a1a;
+            --muted:   #6c757d;
+            --success: #28a745;
+            --warning: #e67e00;
+            --error:   #c0392b;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'DM Sans', sans-serif;
+            background: var(--bg); color: var(--text);
+            display: flex; flex-direction: column;
+            align-items: center; padding: 40px 20px 60px;
+            min-height: 100vh;
+        }
+        .brand { margin-bottom: 28px; text-align: center; }
+        .brand h1 { font-family: 'Instrument Serif', serif; font-weight: 400; font-size: 1.9rem; }
+        .brand p { color: var(--muted); font-size: 0.85rem; margin-top: 4px; }
+
+        .card {
+            background: var(--surface); border: 1px solid var(--border);
+            border-radius: 20px; width: 100%; max-width: 560px;
+            padding: 34px 36px; box-shadow: 0 10px 30px rgba(0,0,0,0.05);
+            margin-bottom: 20px;
+        }
+        .card h2 { font-size: 1.05rem; font-weight: 600; margin-bottom: 4px; }
+        .card .sub { color: var(--muted); font-size: 0.85rem; margin-bottom: 18px; }
+
+        .badge { display:inline-block; font-size:.72rem; font-weight:600; padding:3px 10px;
+                 border-radius:20px; letter-spacing:.04em; text-transform:uppercase; }
+        .badge.pendiente  { background:#fff4e5; color: var(--warning); }
+        .badge.en_proceso { background:#e8f0ff; color: var(--blue); }
+        .badge.certificado{ background:#eaf7ec; color: var(--success); }
+
+        label { display:block; font-size:.82rem; font-weight:500; margin:14px 0 6px; }
+        input[type=password], input[type=file] {
+            width:100%; padding:10px 12px; border:1px solid var(--border);
+            border-radius:10px; font-size:.9rem; font-family:inherit; background:#fff;
+        }
+        button {
+            margin-top:18px; width:100%; padding:12px; border:none; border-radius:10px;
+            background:var(--blue); color:#fff; font-weight:600; font-size:.92rem;
+            cursor:pointer; transition:background .15s;
+        }
+        button:hover { background:var(--blue-dk); }
+        button:disabled { background:#c9d4e6; cursor:not-allowed; }
+
+        .msg { margin-top:14px; padding:10px 14px; border-radius:10px; font-size:.85rem; display:none; }
+        .msg.ok  { background:#eaf7ec; color:#1e7e34; display:block; }
+        .msg.err { background:#fdecea; color:var(--error); display:block; }
+
+        .check-row { display:flex; align-items:center; gap:10px; padding:10px 0;
+                     border-bottom:1px solid var(--border); font-size:.88rem; }
+        .check-row:last-child { border-bottom:none; }
+        .dot { width:9px; height:9px; border-radius:50%; background:var(--border); flex-shrink:0; }
+        .dot.ok { background: var(--success); }
+
+        .proximos { color: var(--muted); font-size: .85rem; line-height:1.5; }
+        .proximos b { color: var(--text); }
+
+        #estado-final { text-align:center; }
+        #estado-final .dot-big { width:48px;height:48px;border-radius:50%;background:var(--success);
+            color:#fff;font-size:1.5rem;display:flex;align-items:center;justify-content:center;margin:0 auto 14px; }
+    </style>
+</head>
+<body>
+
+    <div class="brand">
+        <h1>Certificación SII</h1>
+        <p>YeparDTEcore — certifica tu propio RUT para emitir documentos tributarios</p>
+    </div>
+
+    <div id="cargando" class="card"><p class="sub">Cargando…</p></div>
+
+    <div id="contenido" style="display:none; width:100%; max-width:560px;">
+
+        <div class="card">
+            <h2 id="razon-social">—</h2>
+            <p class="sub" id="rut-empresa">—</p>
+            <span class="badge" id="badge-estado">—</span>
+
+            <div style="margin-top:20px;">
+                <div class="check-row"><span class="dot" id="dot-cert"></span> Certificado digital (.p12 / .pfx) cargado</div>
+                <div class="check-row"><span class="dot" id="dot-caf"></span> CAF de certificación cargado</div>
+            </div>
+        </div>
+
+        <div class="card" id="card-certificado">
+            <h2>1. Sube tu certificado digital</h2>
+            <p class="sub">El mismo .p12/.pfx que usas para firmar ante el SII. Se guarda cifrado y solo se usa para certificar y emitir en tu nombre.</p>
+            <form id="form-certificado">
+                <label>Archivo (.p12 / .pfx)</label>
+                <input type="file" id="archivo-cert" accept=".p12,.pfx" required>
+                <label>Contraseña del certificado</label>
+                <input type="password" id="password-cert" required>
+                <button type="submit">Subir certificado</button>
+            </form>
+            <div class="msg" id="msg-cert"></div>
+        </div>
+
+        <div class="card" id="card-caf">
+            <h2>2. Sube tu CAF de certificación</h2>
+            <p class="sub">El archivo XML que el SII te entrega para el ambiente de certificación (maullin.sii.cl). Puedes subir uno por cada tipo de documento.</p>
+            <form id="form-caf">
+                <label>Archivo CAF (.xml)</label>
+                <input type="file" id="archivo-caf" accept=".xml" required>
+                <button type="submit">Subir CAF</button>
+            </form>
+            <div class="msg" id="msg-caf"></div>
+        </div>
+
+        <div class="card">
+            <h2>Próximos pasos ante el SII</h2>
+            <p class="proximos">
+                Con tu certificado y tu CAF cargados, el equipo de Yepar está habilitando aquí mismo
+                las 4 etapas que pide el SII: <b>Set Básico</b>, <b>Set de Simulación</b>,
+                <b>Intercambio de Información</b> y <b>Muestras Impresas</b> — exactamente el mismo
+                motor que ya certificó a YeparDTE, adaptado para tu RUT. Te avisaremos a tu correo
+                apenas estén disponibles para que termines tu certificación sin salir de este link.
+            </p>
+        </div>
+    </div>
+
+    <div id="estado-final" class="card" style="display:none; max-width:560px;">
+        <div class="dot-big">✓</div>
+        <h2>Ya estás certificado ante el SII</h2>
+        <p class="sub">Este link de certificación ya cumplió su propósito y no está disponible para más cambios.</p>
+    </div>
+
+<script>
+const BASE = location.origin;
+const token = location.pathname.split('/certificar/')[1];
+
+async function cargarEstado() {
+    try {
+        const r = await fetch(`${BASE}/v1/mi-certificacion/${token}/estado`);
+        if (r.status === 410) { mostrarCertificado(); return; }
+        if (!r.ok) { mostrarError(); return; }
+        const d = await r.json();
+        document.getElementById('cargando').style.display = 'none';
+        document.getElementById('contenido').style.display = 'block';
+        document.getElementById('razon-social').textContent = d.razon_social;
+        document.getElementById('rut-empresa').textContent = d.rut;
+        const badge = document.getElementById('badge-estado');
+        badge.textContent = d.estado.replace('_',' ');
+        badge.className = 'badge ' + d.estado;
+        if (d.certificado_cargado) document.getElementById('dot-cert').classList.add('ok');
+        if (d.cafs_cargados && d.cafs_cargados.length) document.getElementById('dot-caf').classList.add('ok');
+    } catch (e) {
+        mostrarError();
+    }
+}
+
+function mostrarCertificado() {
+    document.getElementById('cargando').style.display = 'none';
+    document.getElementById('estado-final').style.display = 'block';
+}
+
+function mostrarError() {
+    document.getElementById('cargando').innerHTML =
+        '<p class="sub">Este link de certificación no es válido. Revisa que lo copiaste completo.</p>';
+}
+
+document.getElementById('form-certificado').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData();
+    fd.append('archivo', document.getElementById('archivo-cert').files[0]);
+    fd.append('password', document.getElementById('password-cert').value);
+    const msg = document.getElementById('msg-cert');
+    try {
+        const r = await fetch(`${BASE}/v1/mi-certificacion/${token}/certificado`, { method: 'POST', body: fd });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || 'Error al subir el certificado');
+        msg.className = 'msg ok'; msg.textContent = d.mensaje;
+        cargarEstado();
+    } catch (err) {
+        msg.className = 'msg err'; msg.textContent = err.message;
+    }
+});
+
+document.getElementById('form-caf').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData();
+    fd.append('archivo', document.getElementById('archivo-caf').files[0]);
+    fd.append('ambiente', 'certificacion');
+    const msg = document.getElementById('msg-caf');
+    try {
+        const r = await fetch(`${BASE}/v1/mi-certificacion/${token}/caf`, { method: 'POST', body: fd });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || 'Error al subir el CAF');
+        msg.className = 'msg ok'; msg.textContent = d.mensaje;
+        cargarEstado();
+    } catch (err) {
+        msg.className = 'msg err'; msg.textContent = err.message;
+    }
+});
+
+cargarEstado();
+</script>
+</body>
+</html>

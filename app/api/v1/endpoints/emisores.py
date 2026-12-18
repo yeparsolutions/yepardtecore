@@ -317,6 +317,7 @@ class RegistroDesarrolladorRespuesta(BaseModel):
     access_token: str   # JWT para acceder al panel/docs
     nombre_app:   str
     mensaje:      str
+    link_certificacion: str   # link único para certificar su RUT ante el SII
 
 
 @router.post(
@@ -374,6 +375,10 @@ async def registro_desarrollador(
     # fiscal, así que no necesita RUT SII real.
     api_key   = "yek_" + secrets.token_hex(30)
     rut_dev   = f"DEV-{int(datetime.now(timezone.utc).timestamp()) % 1000000}"
+    # Link único de certificación SII self-service — se entrega al
+    # desarrollador para que certifique su RUT real sin depender del
+    # panel interno de Yepar (ver /certificar/{token}).
+    token_cert = secrets.token_urlsafe(24)
 
     # Trial: 7 días de prueba SOLO en certificación. Producción se habilita
     # cuando el desarrollador elige y paga un plan.
@@ -398,6 +403,8 @@ async def registro_desarrollador(
         suscripcion_inicio=_ahora,
         suscripcion_fin=_trial_fin,              # vence a los 7 días
         correo=datos.email.lower().strip(),
+        token_certificacion=token_cert,
+        certificacion_estado="pendiente",
     )
     db.add(emisor)
     await db.flush()   # obtiene el ID sin commit todavía
@@ -442,6 +449,8 @@ async def registro_desarrollador(
         f"App: {datos.nombre_app} — Emisor ID: {emisor.id}"
     )
 
+    link_cert = f"https://app.yepardtecore.cl/certificar/{token_cert}"
+
     return {
         "ok":           True,
         "api_key":      api_key,
@@ -454,6 +463,7 @@ async def registro_desarrollador(
             f"Tienes 7 días de prueba en certificación. "
             f"Elige un plan para emitir en producción."
         ),
+        "link_certificacion": link_cert,
     }
 
 

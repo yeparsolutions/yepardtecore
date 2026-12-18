@@ -105,6 +105,18 @@ class Emisor(Base):
     suscripcion_inicio: Mapped[str | None] = mapped_column(DateTime(timezone=True), nullable=True)
     suscripcion_fin:    Mapped[str | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # ── Certificación SII self-service ────────────────────────
+    # Al contratar, se genera un token único y se le entrega al desarrollador
+    # un link "/certificar/{token}" para que certifique SU RUT ante el SII
+    # sin pasar por el panel interno de Yepar. El link se "apaga" solo
+    # (certificacion_estado pasa a "certificado") una vez que las 4 etapas
+    # (Set Básico, Simulación, Intercambio, Muestras Impresas) quedan OK.
+    # Analogía: es como el link de verificación de correo, pero para el SII.
+    token_certificacion: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    # pendiente → en_proceso → certificado
+    certificacion_estado: Mapped[str] = mapped_column(String(20), nullable=False, default="pendiente")
+    certificacion_completada_en: Mapped[str | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     # ── Timestamps ────────────────────────────────────────────
     created_at: Mapped[str] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
